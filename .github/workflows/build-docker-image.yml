@@ -190,7 +190,7 @@ jobs:
           TRIVY_PLATFORM: ${{ matrix.platform }}
           TRIVY_IMAGE_SRC: remote
         with:
-          version: v0.76.2
+          version: v0.77.0
           cache: false
           scan-type: image
           image-ref: ghcr.io/${{ github.repository }}@${{ needs.build.outputs.digest }}
