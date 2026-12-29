@@ -38,7 +38,7 @@
 - **实时状态推送**：WebSocket 实时推送监控状态（支持心跳保活）
 - **智能健康检查**：内置自适应健康检查命令，自动识别端口和协议
 - **灵活 Logo 配置**：支持 Font Awesome 图标、网络图片、本地图片及 Base64
-- **配置生成器**：一键生成 Docker/Podman/Containerd/Nerdctl 配置
+- **配置生成器**：生成 Docker Hub 加速配置、其他仓库的 Docker 前缀拉取说明，以及 Podman/Containerd/Nerdctl 配置
 - **自定义标签颜色**：通过 YAML 配置自定义 tag 显示颜色
 - **响应时间监控**：显示延迟，超过阈值标记为缓慢（支持自定义阈值）
 - **流量去敏化**：探测请求随机抖动，避免流量特征被识别
@@ -401,6 +401,12 @@ tag_colors:
 
 自定义配置生成器的标题和使用步骤说明，不配置则使用内置默认值。
 
+Docker 的 `daemon.json` 镜像加速配置仅支持 Docker Hub（[官方说明](https://docs.docker.com/docker-hub/image-library/mirror/#gotcha)）。生成器根据分组的 `official_url` 识别 Docker Hub，兼容 `registry-1.docker.io`、`docker.io` 和 `index.docker.io`；GHCR、Quay 等其他仓库提供镜像前缀替换说明，请先确认镜像服务支持对应上游及认证要求。Podman、Containerd 和 Nerdctl 仍可生成其他仓库的配置。
+
+官方源保留在监控和选择列表中并标记为参考，不参与推荐、全选在线或手动生成的加速配置。生成端点会去除末尾 `/v2` 和斜杠，保留主机、端口及路径前缀，并合并重复端点；监控探测 URL 和现有 YAML 配置字段无需修改。
+
+可在本地运行 `node --test scripts/test-config-generator.cjs`，验证实际页面生成器的选择和输出行为。
+
 #### about 关于页面配置
 
 关于页面的详细配置选项，包括启用状态、标题、描述等。
@@ -487,7 +493,7 @@ groups:
 
 ### 环境要求
 
-- Go 1.26.6+
+- Go 1.27.5+
 - Docker 20.10+
 - Docker Buildx（多架构编译）
 
@@ -507,11 +513,11 @@ docker images | grep docker-mirror-monitor
 **Dockerfile 说明：**
 
 ```dockerfile
-# 构建阶段 - 固定 Go 1.26.6 / Alpine 3.24 多架构镜像
-FROM --platform=$BUILDPLATFORM golang:1.26.6-alpine3.24@sha256:3889b425f035be855a72fb4755265311293b6d414521f0a519d819df32222d83 AS builder
+# 构建阶段 - 固定 Go 1.27.5 / Alpine 3.25 多架构镜像
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
-# 运行阶段 - 固定 Alpine 3.24 多架构镜像
-FROM alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+# 运行阶段 - 固定 Alpine 3.25 多架构镜像
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # 安装 ca-certificates（HTTPS支持）和 tzdata（时区支持）
 # 默认时区设置为 Asia/Shanghai
 ```

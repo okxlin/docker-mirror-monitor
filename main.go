@@ -2356,7 +2356,7 @@ const htmlTemplate = `<!DOCTYPE html>
                     <div class="config-type-select">
                         <label>配置类型：</label>
                         <select class="config-type">
-                            <option value="docker" selected>Docker daemon.json</option>
+                            <option value="docker" selected>Docker（Hub 配置 / 其他仓库前缀拉取）</option>
                             <option value="podman">Podman registries.conf</option>
                             <option value="containerd">Containerd config.toml</option>
                             <option value="nerdctl">Nerdctl</option>
@@ -2388,7 +2388,7 @@ const htmlTemplate = `<!DOCTYPE html>
 					</label>
                     {{end}}
                 </div>
-                <p class="mirror-hint"><i class="fa-classic fa-solid fa-info-circle"></i> 建议选择 3-5 个镜像源以保证稳定性</p>
+                <p class="mirror-hint"><i class="fa-classic fa-solid fa-info-circle"></i> 建议选择 3-5 个镜像源以保证稳定性；官方源仅供监控参考，不加入加速配置</p>
 
                 <div class="config-output-header">
                     <h4 class="mirror-selection-title">生成的配置</h4>
@@ -2886,15 +2886,48 @@ const htmlTemplate = `<!DOCTYPE html>
         }
 
         // 获取分组的registry域名
+        function normalizeRegistryEndpoint(value) {
+            try {
+                const url = new URL(value);
+                if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+                const path = url.pathname.replace(/\/+$/, '').replace(/\/v2$/, '').replace(/\/+$/, '');
+                return url.origin + path + url.search + url.hash;
+            } catch {
+                return '';
+            }
+        }
+
+        function isDockerHubEndpoint(value) {
+            const endpoint = normalizeRegistryEndpoint(value);
+            if (!endpoint) return false;
+            const url = new URL(endpoint);
+            return ['registry-1.docker.io', 'docker.io', 'index.docker.io'].includes(url.host) &&
+                url.pathname === '/' && !url.search && !url.hash;
+        }
+
+        function getRegistryLocation(endpoint) {
+            const url = new URL(endpoint);
+            return url.host + url.pathname.replace(/\/$/, '');
+        }
+
+        function isOfficialMirrorForGroup(groupId, value) {
+            const groupEl = document.getElementById('group-' + groupId);
+            const official = normalizeRegistryEndpoint(groupEl?.dataset.officialUrl || '');
+            const endpoint = normalizeRegistryEndpoint(value);
+            return !!official && !!endpoint && (getRegistryLocation(official) === getRegistryLocation(endpoint) ||
+                (isDockerHubEndpoint(official) && isDockerHubEndpoint(endpoint)));
+        }
+
         function getRegistryDomain(groupId) {
             const groupEl = document.getElementById('group-' + groupId);
-            if (!groupEl) return 'docker.io';
+            if (!groupEl) return '';
             const officialUrl = groupEl.dataset.officialUrl || '';
+            if (isDockerHubEndpoint(officialUrl)) return 'docker.io';
             try {
                 const url = new URL(officialUrl);
                 return url.host;
             } catch {
-                return 'docker.io';
+                return '';
             }
         }
 
@@ -2905,9 +2938,10 @@ const htmlTemplate = `<!DOCTYPE html>
             const selected = [];
             const seenUrls = new Set();
             groupEl.querySelectorAll('.mirror-option').forEach(opt => {
-                if (opt.querySelector('.mirror-checkbox').checked) {
-                    const url = opt.dataset.url;
-                    if (!seenUrls.has(url)) {
+                const cb = opt.querySelector('.mirror-checkbox');
+                if (cb.checked && !cb.disabled && !isOfficialMirrorForGroup(groupId, opt.dataset.url)) {
+                    const url = normalizeRegistryEndpoint(opt.dataset.url);
+                    if (url && !seenUrls.has(url)) {
                         seenUrls.add(url);
                         selected.push(url);
                     }
@@ -2959,6 +2993,18 @@ const htmlTemplate = `<!DOCTYPE html>
             }
 
             if (type === 'docker') {
+                if (!isDockerHubEndpoint(groupEl.dataset.officialUrl)) {
+                    config = '<span class="comment"># Docker daemon.json 的镜像加速配置仅支持 Docker Hub。\n' +
+                        '# 当前仓库 ' + escapeHTML(registry) + ' 请按镜像服务文档替换拉取前缀。\n' +
+                        '# 原始镜像：' + escapeHTML(registry + '/<namespace>/<image>:<tag>') + '\n' +
+                        '# 加速前缀示例：\n';
+                    mirrors.forEach(m => {
+                        config += '#   ' + escapeHTML(getRegistryLocation(m) + '/<namespace>/<image>:<tag>') + '\n';
+                    });
+                    config += '# 使用 docker pull 拉取替换后的镜像名；请确认服务支持该上游、路径及认证要求。</span>';
+                    configOutput.innerHTML = config;
+                    return;
+                }
                 const tpl = configTemplates.docker;
                 config = buildStepsComment(tpl, registry);
                 config += '{\n';
@@ -2977,7 +3023,7 @@ const htmlTemplate = `<!DOCTYPE html>
 				config += '<span class="key">location</span> = <span class="string">' + safeRegistry + '</span>\n\n';
 				mirrors.forEach(m => {
 					config += '[[<span class="key">registry.mirror</span>]]\n';
-					config += '<span class="key">location</span> = <span class="string">' + escapeHTML(JSON.stringify(m.replace('https://', ''))) + '</span>\n\n';
+					config += '<span class="key">location</span> = <span class="string">' + escapeHTML(JSON.stringify(getRegistryLocation(m))) + '</span>\n\n';
 				});
             } else if (type === 'containerd') {
                 const tpl = configTemplates.containerd;
@@ -2991,7 +3037,7 @@ const htmlTemplate = `<!DOCTYPE html>
             } else if (type === 'nerdctl') {
                 const tpl = configTemplates.nerdctl;
                 config = buildStepsComment(tpl, registry);
-				config += '<span class="key">server</span> = <span class="string">' + escapeHTML(JSON.stringify('https://' + registry)) + '</span>\n\n';
+				config += '<span class="key">server</span> = <span class="string">' + escapeHTML(JSON.stringify(normalizeRegistryEndpoint(groupEl.dataset.officialUrl))) + '</span>\n\n';
 				mirrors.forEach(m => {
 					config += '[<span class="key">host.<span class="string">' + escapeHTML(JSON.stringify(m)) + '</span></span>]\n';
                     config += '  <span class="key">capabilities</span> = [<span class="string">"pull"</span>, <span class="string">"resolve"</span>]\n\n';
@@ -3007,8 +3053,17 @@ const htmlTemplate = `<!DOCTYPE html>
             
 			// 原生 label 负责点击和键盘切换，change 事件只同步视觉与配置。
 			groupEl.querySelectorAll('.mirror-checkbox').forEach(cb => {
+                const opt = cb.closest('.mirror-option');
+                if (isOfficialMirrorForGroup(groupId, opt.dataset.url)) {
+                    cb.disabled = true;
+                    cb.checked = false;
+                    opt.classList.remove('selected');
+                    opt.title = '官方源，仅供监控参考';
+                    opt.querySelector('.mirror-url').textContent += '（官方源，仅供监控参考）';
+                }
 				cb.addEventListener('change', () => {
 					const opt = cb.closest('.mirror-option');
+                    if (cb.disabled) cb.checked = false;
 					opt.classList.toggle('selected', cb.checked);
 					generateConfigForGroup(groupId);
 				});
@@ -3028,15 +3083,12 @@ const htmlTemplate = `<!DOCTYPE html>
                     // 使用配置的推荐列表
                     groupEl.querySelectorAll('.mirror-option').forEach(opt => {
                         const cb = opt.querySelector('.mirror-checkbox');
-                        const url = opt.dataset.url;
+                        const url = normalizeRegistryEndpoint(opt.dataset.url);
                         const isOnline = opt.dataset.status === 'healthy';
-                        // 检查URL是否在推荐列表中（忽略末尾斜杠差异）
-                        const isRecommended = recommended.some(r => 
-                            url === r || url === r + '/' || url + '/' === r || 
-                            url.replace(/\/$/, '') === r.replace(/\/$/, '')
-                        );
+                        // 推荐配置和探测 URL 使用相同的端点正规化规则。
+                        const isRecommended = recommended.some(r => url === normalizeRegistryEndpoint(r));
                         // 根据配置决定是否只选择在线镜像
-                        cb.checked = recommendedOnlyOnline ? (isOnline && isRecommended) : isRecommended;
+                        cb.checked = !cb.disabled && (recommendedOnlyOnline ? (isOnline && isRecommended) : isRecommended);
                         opt.classList.toggle('selected', cb.checked);
                     });
                 } else {
@@ -3045,7 +3097,7 @@ const htmlTemplate = `<!DOCTYPE html>
                     groupEl.querySelectorAll('.mirror-option').forEach(opt => {
                         const cb = opt.querySelector('.mirror-checkbox');
                         const isOnline = opt.dataset.status === 'healthy';
-                        cb.checked = isOnline && count < 5;
+                        cb.checked = !cb.disabled && isOnline && count < 5;
                         if (cb.checked) count++;
                         opt.classList.toggle('selected', cb.checked);
                     });
@@ -3058,7 +3110,7 @@ const htmlTemplate = `<!DOCTYPE html>
                 groupEl.querySelectorAll('.mirror-option').forEach(opt => {
                     const cb = opt.querySelector('.mirror-checkbox');
                     const isOnline = opt.dataset.status === 'healthy';
-                    cb.checked = isOnline;
+                    cb.checked = !cb.disabled && isOnline;
                     opt.classList.toggle('selected', cb.checked);
                 });
                 generateConfigForGroup(groupId);
